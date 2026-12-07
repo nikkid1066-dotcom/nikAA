@@ -1,0 +1,45 @@
+name: Build nikAA iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned nikAA.app
+        run: |
+          xcodebuild \
+            -project Nikaa.xcodeproj \
+            -scheme Nikaa \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            clean build
+
+      - name: Package nikAA.ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/nikAA.app Payload/
+          zip -r nikAA.ipa Payload
+
+      - name: Upload nikAA.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nikAA-iOS-IPA
+          path: nikAA.ipa
