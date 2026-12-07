@@ -34,7 +34,7 @@
 	</dict>
 	<key>UIBackgroundModes</key>
 	<array>
-		<audio/>
+		<string>audio</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict>
