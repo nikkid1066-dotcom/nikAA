@@ -56,6 +56,7 @@ final class AudioPlayerManager: ObservableObject {
     private var endObserver: NSObjectProtocol?
     private var statusObserver: NSKeyValueObservation?
     private var pendingCandidates: [ResolvedStream] = []
+    private var stallTask: Task<Void, Never>?
 
     private let likedStorageKey = "nikaa.likedTracks"
     private let recentStorageKey = "nikaa.recentTracks"
@@ -148,15 +149,24 @@ final class AudioPlayerManager: ObservableObject {
     private func attachAndPlay(stream: ResolvedStream) {
         cleanupObservers()
 
-        var assetOptions: [String: Any] = [:]
-        if let ua = stream.userAgent {
-            assetOptions["AVURLAssetHTTPHeaderFieldsKey"] = ["User-Agent": ua]
-        }
-        let asset = AVURLAsset(url: stream.url, options: assetOptions.isEmpty ? nil : assetOptions)
-        let item = AVPlayerItem(asset: asset)
+        let item = AVPlayerItem(url: stream.url)
         let newPlayer = AVPlayer(playerItem: item)
         newPlayer.automaticallyWaitsToMinimizeStalling = true
         self.player = newPlayer
+
+        stallTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            if self.player === newPlayer, newPlayer.timeControlStatus != .playing {
+                if !self.pendingCandidates.isEmpty {
+                    let next = self.pendingCandidates.removeFirst()
+                    self.attachAndPlay(stream: next)
+                } else {
+                    self.isBuffering = false
+                    self.errorMessage = "Stream timed out. Tap to retry or try another track."
+                }
+            }
+        }
 
         statusObserver = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
             Task { @MainActor in
@@ -211,6 +221,8 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     private func cleanupObservers() {
+        stallTask?.cancel()
+        stallTask = nil
         statusObserver?.invalidate()
         statusObserver = nil
         if let timeObserver, let player {

@@ -177,19 +177,20 @@ actor InnerTubeService {
             found.append(ResolvedStream(url: hlsURL, userAgent: userAgent))
         }
 
+        // Progressive MP4 (e.g. itag 18) plays reliably in iOS AVPlayer without DASH stalling
+        let formats = streamingData["formats"] as? [[String: Any]] ?? []
+        for fmt in formats {
+            if let urlStr = fmt["url"] as? String, let url = URL(string: urlStr) {
+                found.append(ResolvedStream(url: url, userAgent: userAgent))
+            }
+        }
+
         let adaptive = streamingData["adaptiveFormats"] as? [[String: Any]] ?? []
         let mp4Audio = adaptive
             .filter { ($0["mimeType"] as? String)?.hasPrefix("audio/mp4") == true }
             .sorted { ($0["bitrate"] as? Int ?? 0) > ($1["bitrate"] as? Int ?? 0) }
 
         for fmt in mp4Audio {
-            if let urlStr = fmt["url"] as? String, let url = URL(string: urlStr) {
-                found.append(ResolvedStream(url: url, userAgent: userAgent))
-            }
-        }
-
-        let formats = streamingData["formats"] as? [[String: Any]] ?? []
-        for fmt in formats {
             if let urlStr = fmt["url"] as? String, let url = URL(string: urlStr) {
                 found.append(ResolvedStream(url: url, userAgent: userAgent))
             }
