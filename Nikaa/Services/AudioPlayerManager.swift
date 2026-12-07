@@ -133,11 +133,27 @@ final class AudioPlayerManager: ObservableObject {
                 return
             }
 
-            let candidates = await InnerTubeService.shared.resolveStreamCandidates(videoId: track.id)
+            if track.id.hasPrefix("js:") {
+                if let saavnURL = await JioSaavnService.shared.resolveStreamURL(songId: track.id) {
+                    self.pendingCandidates = []
+                    self.attachAndPlay(stream: ResolvedStream(url: saavnURL, userAgent: nil))
+                    return
+                }
+            }
+
+            async let saavnMatch = JioSaavnService.shared.findBestMatchStream(title: track.title, artist: track.artist)
+            async let ytCandidates = InnerTubeService.shared.resolveStreamCandidates(videoId: track.id)
+
+            var candidates: [ResolvedStream] = []
+            if let saavnURL = await saavnMatch {
+                candidates.append(ResolvedStream(url: saavnURL, userAgent: nil))
+            }
+            candidates.append(contentsOf: await ytCandidates)
+
             guard !candidates.isEmpty else {
                 self.isBuffering = false
                 self.isPlaying = false
-                self.errorMessage = "Could not load stream for \(track.title). YouTube may be blocking this track."
+                self.errorMessage = "Could not load stream for \(track.title)."
                 return
             }
 
@@ -150,12 +166,13 @@ final class AudioPlayerManager: ObservableObject {
         cleanupObservers()
 
         let item = AVPlayerItem(url: stream.url)
+        item.preferredForwardBufferDuration = 1.5
         let newPlayer = AVPlayer(playerItem: item)
         newPlayer.automaticallyWaitsToMinimizeStalling = true
         self.player = newPlayer
 
         stallTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
             guard !Task.isCancelled, let self else { return }
             if self.player === newPlayer, newPlayer.timeControlStatus != .playing {
                 if !self.pendingCandidates.isEmpty {

@@ -155,6 +155,17 @@ struct ExploreSearchView: View {
         isSearching = true
         hasSearched = true
         defer { isSearching = false }
-        results = (try? await InnerTubeService.shared.search(query: trimmed, category: selectedCategory)) ?? []
+
+        async let saavnResults = JioSaavnService.shared.searchSongs(query: trimmed, limit: 12)
+        async let ytResults = try? InnerTubeService.shared.search(query: trimmed, category: selectedCategory)
+
+        let merged = (await saavnResults) + ((await ytResults) ?? [])
+        var seen = Set<String>()
+        results = merged.filter { track in
+            let key = track.title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            if seen.contains(key) { return false }
+            seen.insert(key)
+            return true
+        }
     }
 }

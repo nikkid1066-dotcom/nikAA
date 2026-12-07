@@ -196,10 +196,35 @@ struct HomeView: View {
     private func loadFeed(for mood: String) async {
         isLoading = true
         defer { isLoading = false }
-        async let picks = try? InnerTubeService.shared.search(query: "\(mood) music hits", category: .songs)
-        async let trending = try? InnerTubeService.shared.search(query: "top songs 2026 \(mood)", category: .songs)
-        quickPicks = (await picks) ?? []
-        trendingTracks = (await trending) ?? []
+        async let saavnPicks = JioSaavnService.shared.searchSongs(query: "\(mood) hits", limit: 10)
+        async let ytPicks = try? InnerTubeService.shared.search(query: "\(mood) music hits", category: .songs)
+        async let saavnTrending = JioSaavnService.shared.searchSongs(query: "top \(mood) songs 2026", limit: 12)
+        async let ytTrending = try? InnerTubeService.shared.search(query: "trending \(mood) songs", category: .songs)
+
+        let combinedPicks = (await saavnPicks) + ((await ytPicks) ?? [])
+        let uniquePicks = deduplicate(combinedPicks)
+        quickPicks = uniquePicks
+
+        let usedTitles = Set(uniquePicks.map { normalize($0.title) })
+        let combinedTrending = (await saavnTrending) + ((await ytTrending) ?? [])
+        trendingTracks = deduplicate(combinedTrending).filter { !usedTitles.contains(normalize($0.title)) }
+    }
+
+    private func deduplicate(_ tracks: [Track]) -> [Track] {
+        var seen = Set<String>()
+        var unique: [Track] = []
+        for track in tracks {
+            let key = normalize(track.title)
+            if !seen.contains(key) {
+                seen.insert(key)
+                unique.append(track)
+            }
+        }
+        return unique
+    }
+
+    private func normalize(_ text: String) -> String {
+        text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
