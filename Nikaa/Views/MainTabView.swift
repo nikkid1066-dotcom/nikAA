@@ -30,6 +30,29 @@ struct MainTabView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             VStack(spacing: 10) {
+                if let error = player.errorMessage {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.yellow)
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(theme.primaryText)
+                            .lineLimit(2)
+                        Spacer()
+                        Button {
+                            player.errorMessage = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(theme.secondaryText)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .liquidGlass(cornerRadius: 16)
+                    .padding(.horizontal, 14)
+                }
+
                 MiniPlayerView {
                     showNowPlaying = true
                 }

@@ -54,6 +54,8 @@ final class AudioPlayerManager: ObservableObject {
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var statusObserver: NSKeyValueObservation?
+    private var pendingCandidates: [ResolvedStream] = []
 
     private let likedStorageKey = "nikaa.likedTracks"
     private let recentStorageKey = "nikaa.recentTracks"
@@ -124,48 +126,73 @@ final class AudioPlayerManager: ObservableObject {
         updateNowPlayingInfo()
 
         Task {
-            do {
-                let resolvedURL: URL?
-                if let direct = track.streamURL {
-                    resolvedURL = direct
-                } else {
-                    resolvedURL = try await InnerTubeService.shared.resolveStreamURL(videoId: track.id)
-                }
+            if let direct = track.streamURL {
+                self.pendingCandidates = []
+                self.attachAndPlay(stream: ResolvedStream(url: direct, userAgent: nil))
+                return
+            }
 
-                guard let streamURL = resolvedURL else {
-                    self.isBuffering = false
-                    self.isPlaying = false
-                    self.errorMessage = "Could not resolve audio stream for \(track.title)."
-                    return
-                }
-
-                self.attachAndPlay(url: streamURL)
-            } catch {
+            let candidates = await InnerTubeService.shared.resolveStreamCandidates(videoId: track.id)
+            guard !candidates.isEmpty else {
                 self.isBuffering = false
                 self.isPlaying = false
-                self.errorMessage = error.localizedDescription
+                self.errorMessage = "Could not load stream for \(track.title). YouTube may be blocking this track."
+                return
             }
+
+            self.pendingCandidates = Array(candidates.dropFirst())
+            self.attachAndPlay(stream: candidates[0])
         }
     }
 
-    private func attachAndPlay(url: URL) {
+    private func attachAndPlay(stream: ResolvedStream) {
         cleanupObservers()
 
-        let item = AVPlayerItem(url: url)
+        var assetOptions: [String: Any] = [:]
+        if let ua = stream.userAgent {
+            assetOptions["AVURLAssetHTTPHeaderFieldsKey"] = ["User-Agent": ua]
+        }
+        let asset = AVURLAsset(url: stream.url, options: assetOptions.isEmpty ? nil : assetOptions)
+        let item = AVPlayerItem(asset: asset)
         let newPlayer = AVPlayer(playerItem: item)
+        newPlayer.automaticallyWaitsToMinimizeStalling = true
         self.player = newPlayer
+
+        statusObserver = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                switch observedItem.status {
+                case .readyToPlay:
+                    self.isBuffering = false
+                    self.errorMessage = nil
+                case .failed:
+                    if !self.pendingCandidates.isEmpty {
+                        let next = self.pendingCandidates.removeFirst()
+                        self.attachAndPlay(stream: next)
+                    } else {
+                        self.isBuffering = false
+                        self.isPlaying = false
+                        self.errorMessage = observedItem.error?.localizedDescription ?? "Playback failed for this track."
+                    }
+                default:
+                    break
+                }
+            }
+        }
 
         let interval = CMTime(seconds: 0.25, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
         timeObserver = newPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
-            guard let self else { return }
-            self.currentTime = time.seconds.isFinite ? time.seconds : 0
-            if let itemDuration = newPlayer.currentItem?.duration.seconds, itemDuration.isFinite, itemDuration > 0 {
-                self.duration = itemDuration
+            Task { @MainActor in
+                guard let self else { return }
+                self.currentTime = time.seconds.isFinite ? time.seconds : 0
+                if let itemDuration = newPlayer.currentItem?.duration.seconds, itemDuration.isFinite, itemDuration > 0 {
+                    self.duration = itemDuration
+                }
+                if newPlayer.timeControlStatus == .playing {
+                    self.isBuffering = false
+                }
+                self.updateNowPlayingInfo()
             }
-            if newPlayer.timeControlStatus == .playing {
-                self.isBuffering = false
-            }
-            self.updateNowPlayingInfo()
         }
 
         endObserver = NotificationCenter.default.addObserver(
@@ -184,6 +211,8 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     private func cleanupObservers() {
+        statusObserver?.invalidate()
+        statusObserver = nil
         if let timeObserver, let player {
             player.removeTimeObserver(timeObserver)
             self.timeObserver = nil

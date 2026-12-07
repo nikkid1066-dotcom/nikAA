@@ -1,37 +1,27 @@
 import Foundation
 
+struct ResolvedStream {
+    let url: URL
+    let userAgent: String?
+}
+
 actor InnerTubeService {
     static let shared = InnerTubeService()
 
     private let session: URLSession = {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForRequest = 12
         return URLSession(configuration: config)
     }()
 
     private let searchEndpoint = URL(string: "https://music.youtube.com/youtubei/v1/search?prettyPrint=false")!
-    private let playerEndpoint = URL(string: "https://music.youtube.com/youtubei/v1/player?prettyPrint=false")!
+    private let youtubePlayerEndpoint = URL(string: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false")!
 
     private var webRemixContext: [String: Any] {
         [
             "client": [
                 "clientName": "WEB_REMIX",
                 "clientVersion": "1.20241127.01.00",
-                "hl": "en",
-                "gl": "US"
-            ]
-        ]
-    }
-
-    private var iosClientContext: [String: Any] {
-        [
-            "client": [
-                "clientName": "IOS",
-                "clientVersion": "19.45.4",
-                "deviceMake": "Apple",
-                "deviceModel": "iPhone16,2",
-                "osName": "iOS",
-                "osVersion": "18.0",
                 "hl": "en",
                 "gl": "US"
             ]
@@ -67,44 +57,172 @@ actor InnerTubeService {
         return parseSearchTracks(from: root)
     }
 
-    func resolveStreamURL(videoId: String) async throws -> URL? {
+    func resolveStreamCandidates(videoId: String) async -> [ResolvedStream] {
+        var candidates: [ResolvedStream] = []
+
+        // 1. ANDROID_VR client (usually provides direct audio/mp4 URLs without n-param deciphering)
+        if let vrStreams = await fetchInnerTubeStreams(
+            videoId: videoId,
+            clientName: "ANDROID_VR",
+            clientVersion: "1.65.10",
+            clientIdHeader: "28",
+            userAgent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            extraClientFields: [
+                "deviceMake": "Oculus",
+                "deviceModel": "Quest 3",
+                "androidSdkVersion": 32,
+                "osName": "Android",
+                "osVersion": "12L"
+            ]
+        ) {
+            candidates.append(contentsOf: vrStreams)
+        }
+
+        // 2. IOS client (provides HLS manifest + audio/mp4)
+        if let iosStreams = await fetchInnerTubeStreams(
+            videoId: videoId,
+            clientName: "IOS",
+            clientVersion: "19.45.4",
+            clientIdHeader: "5",
+            userAgent: "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_0 like Mac OS X)",
+            extraClientFields: [
+                "deviceMake": "Apple",
+                "deviceModel": "iPhone16,2",
+                "osName": "iOS",
+                "osVersion": "18.0"
+            ]
+        ) {
+            candidates.append(contentsOf: iosStreams)
+        }
+
+        // 3. TVHTML5_SIMPLY_EMBEDDED_PLAYER fallback
+        if candidates.isEmpty,
+           let tvStreams = await fetchInnerTubeStreams(
+            videoId: videoId,
+            clientName: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            clientVersion: "2.0",
+            clientIdHeader: "85",
+            userAgent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36",
+            extraClientFields: [:]
+           ) {
+            candidates.append(contentsOf: tvStreams)
+        }
+
+        // 4. Piped public API fallbacks (returns direct audio/mp4 streams)
+        if candidates.isEmpty {
+            let pipedHosts = [
+                "https://pipedapi.kavin.rocks",
+                "https://pipedapi.adminforge.de",
+                "https://api.piped.yt",
+                "https://pipedapi.leptons.xyz"
+            ]
+            for host in pipedHosts {
+                if let piped = await fetchPipedStream(host: host, videoId: videoId) {
+                    candidates.append(piped)
+                    break
+                }
+            }
+        }
+
+        return candidates
+    }
+
+    private func fetchInnerTubeStreams(
+        videoId: String,
+        clientName: String,
+        clientVersion: String,
+        clientIdHeader: String,
+        userAgent: String,
+        extraClientFields: [String: Any]
+    ) async -> [ResolvedStream]? {
+        var client: [String: Any] = [
+            "clientName": clientName,
+            "clientVersion": clientVersion,
+            "hl": "en",
+            "gl": "US"
+        ]
+        for (k, v) in extraClientFields {
+            client[k] = v
+        }
+
         let body: [String: Any] = [
-            "context": iosClientContext,
+            "context": ["client": client],
             "videoId": videoId,
             "contentCheckOk": true,
             "racyCheckOk": true
         ]
 
-        var request = URLRequest(url: playerEndpoint)
+        var request = URLRequest(url: youtubePlayerEndpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(clientIdHeader, forHTTPHeaderField: "X-YouTube-Client-Name")
+        request.setValue(clientVersion, forHTTPHeaderField: "X-YouTube-Client-Version")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
-        let (data, _) = try await session.data(for: request)
         guard
-            let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let (data, response) = try? await session.data(for: request),
+            let http = response as? HTTPURLResponse,
+            http.statusCode == 200,
+            let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let streamingData = root["streamingData"] as? [String: Any]
         else {
             return nil
         }
 
-        if let hlsString = streamingData["hlsManifestUrl"] as? String, let hlsURL = URL(string: hlsString) {
-            return hlsURL
+        var found: [ResolvedStream] = []
+
+        if let hlsString = streamingData["hlsManifestUrl"] as? String,
+           let hlsURL = URL(string: hlsString) {
+            found.append(ResolvedStream(url: hlsURL, userAgent: userAgent))
         }
 
         let adaptive = streamingData["adaptiveFormats"] as? [[String: Any]] ?? []
-        let audioFormats = adaptive
+        let mp4Audio = adaptive
             .filter { ($0["mimeType"] as? String)?.hasPrefix("audio/mp4") == true }
             .sorted { ($0["bitrate"] as? Int ?? 0) > ($1["bitrate"] as? Int ?? 0) }
 
-        if let best = audioFormats.first, let urlStr = best["url"] as? String {
-            return URL(string: urlStr)
+        for fmt in mp4Audio {
+            if let urlStr = fmt["url"] as? String, let url = URL(string: urlStr) {
+                found.append(ResolvedStream(url: url, userAgent: userAgent))
+            }
         }
 
         let formats = streamingData["formats"] as? [[String: Any]] ?? []
-        if let fallback = formats.first, let urlStr = fallback["url"] as? String {
-            return URL(string: urlStr)
+        for fmt in formats {
+            if let urlStr = fmt["url"] as? String, let url = URL(string: urlStr) {
+                found.append(ResolvedStream(url: url, userAgent: userAgent))
+            }
+        }
+
+        return found.isEmpty ? nil : found
+    }
+
+    private func fetchPipedStream(host: String, videoId: String) async -> ResolvedStream? {
+        guard let url = URL(string: "\(host)/streams/\(videoId)") else { return nil }
+        var request = URLRequest(url: url)
+        request.setValue("nikAA/1.0 (iOS)", forHTTPHeaderField: "User-Agent")
+
+        guard
+            let (data, response) = try? await session.data(for: request),
+            let http = response as? HTTPURLResponse,
+            http.statusCode == 200,
+            let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else {
+            return nil
+        }
+
+        if let hlsStr = root["hls"] as? String, let hlsURL = URL(string: hlsStr) {
+            return ResolvedStream(url: hlsURL, userAgent: nil)
+        }
+
+        let audioStreams = root["audioStreams"] as? [[String: Any]] ?? []
+        let m4a = audioStreams
+            .filter { ($0["mimeType"] as? String)?.contains("mp4") == true }
+            .sorted { ($0["bitrate"] as? Int ?? 0) > ($1["bitrate"] as? Int ?? 0) }
+
+        if let best = m4a.first, let urlStr = best["url"] as? String, let streamURL = URL(string: urlStr) {
+            return ResolvedStream(url: streamURL, userAgent: nil)
         }
 
         return nil
