@@ -16,6 +16,8 @@ actor InnerTubeService {
 
     private let searchEndpoint = URL(string: "https://music.youtube.com/youtubei/v1/search?prettyPrint=false")!
     private let youtubePlayerEndpoint = URL(string: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false")!
+    private let visitorIdEndpoint = URL(string: "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")!
+    private var cachedVisitorData: String?
 
     private var webRemixContext: [String: Any] {
         [
@@ -54,19 +56,45 @@ actor InnerTubeService {
             return []
         }
 
+        if let rc = root["responseContext"] as? [String: Any],
+           let vd = rc["visitorData"] as? String, !vd.isEmpty {
+            cachedVisitorData = vd
+        }
+
         return parseSearchTracks(from: root)
+    }
+
+    private func ensureVisitorData() async -> String? {
+        if let cachedVisitorData, !cachedVisitorData.isEmpty {
+            return cachedVisitorData
+        }
+        let body: [String: Any] = ["context": webRemixContext]
+        var request = URLRequest(url: visitorIdEndpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        if let (data, _) = try? await session.data(for: request),
+           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let rc = root["responseContext"] as? [String: Any],
+           let vd = rc["visitorData"] as? String, !vd.isEmpty {
+            cachedVisitorData = vd
+            return vd
+        }
+        return nil
     }
 
     func resolveStreamCandidates(videoId: String) async -> [ResolvedStream] {
         var candidates: [ResolvedStream] = []
+        let vd = await ensureVisitorData()
 
-        // 1. ANDROID_VR client (usually provides direct audio/mp4 URLs without n-param deciphering)
+        // 1. ANDROID_VR client with visitorData (returns direct progressive MP4 + audio/mp4)
         if let vrStreams = await fetchInnerTubeStreams(
             videoId: videoId,
             clientName: "ANDROID_VR",
             clientVersion: "1.65.10",
             clientIdHeader: "28",
             userAgent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            visitorData: vd,
             extraClientFields: [
                 "deviceMake": "Oculus",
                 "deviceModel": "Quest 3",
@@ -78,20 +106,22 @@ actor InnerTubeService {
             candidates.append(contentsOf: vrStreams)
         }
 
-        // 2. IOS client (provides HLS manifest + audio/mp4)
-        if let iosStreams = await fetchInnerTubeStreams(
+        // 2. IOS client fallback (provides HLS manifest + audio/mp4)
+        if candidates.isEmpty,
+           let iosStreams = await fetchInnerTubeStreams(
             videoId: videoId,
             clientName: "IOS",
-            clientVersion: "19.45.4",
+            clientVersion: "20.10.4",
             clientIdHeader: "5",
-            userAgent: "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_0 like Mac OS X)",
+            userAgent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3 like Mac OS X)",
+            visitorData: vd,
             extraClientFields: [
                 "deviceMake": "Apple",
                 "deviceModel": "iPhone16,2",
                 "osName": "iOS",
-                "osVersion": "18.0"
+                "osVersion": "18.3"
             ]
-        ) {
+           ) {
             candidates.append(contentsOf: iosStreams)
         }
 
@@ -103,6 +133,7 @@ actor InnerTubeService {
             clientVersion: "2.0",
             clientIdHeader: "85",
             userAgent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36",
+            visitorData: vd,
             extraClientFields: [:]
            ) {
             candidates.append(contentsOf: tvStreams)
@@ -133,6 +164,7 @@ actor InnerTubeService {
         clientVersion: String,
         clientIdHeader: String,
         userAgent: String,
+        visitorData: String?,
         extraClientFields: [String: Any]
     ) async -> [ResolvedStream]? {
         var client: [String: Any] = [
@@ -141,6 +173,9 @@ actor InnerTubeService {
             "hl": "en",
             "gl": "US"
         ]
+        if let visitorData, !visitorData.isEmpty {
+            client["visitorData"] = visitorData
+        }
         for (k, v) in extraClientFields {
             client[k] = v
         }
@@ -158,6 +193,9 @@ actor InnerTubeService {
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(clientIdHeader, forHTTPHeaderField: "X-YouTube-Client-Name")
         request.setValue(clientVersion, forHTTPHeaderField: "X-YouTube-Client-Version")
+        if let visitorData, !visitorData.isEmpty {
+            request.setValue(visitorData, forHTTPHeaderField: "X-Goog-Visitor-Id")
+        }
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
         guard
