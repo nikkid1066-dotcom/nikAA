@@ -56,6 +56,11 @@ final class AudioPlayerManager: ObservableObject {
         }
     }
     @Published var activeQualityLabel: String = "320kbps"
+    @Published var losslessAddonURL: String = "" {
+        didSet {
+            UserDefaults.standard.set(losslessAddonURL, forKey: "nikaa.losslessAddonURL")
+        }
+    }
 
     private var player: AVPlayer?
     private var timeObserver: Any?
@@ -73,6 +78,7 @@ final class AudioPlayerManager: ObservableObject {
             self.streamingQuality = tier
             self.activeQualityLabel = tier.shortLabel
         }
+        self.losslessAddonURL = UserDefaults.standard.string(forKey: "nikaa.losslessAddonURL") ?? ""
         configureAudioSession()
         configureRemoteCommands()
         loadPersistedLibrary()
@@ -141,6 +147,23 @@ final class AudioPlayerManager: ObservableObject {
             if let direct = track.streamURL {
                 self.pendingCandidates = []
                 self.attachAndPlay(stream: ResolvedStream(url: direct, userAgent: nil))
+                return
+            }
+
+            if track.id.hasPrefix("local:") {
+                if let localURL = track.streamURL {
+                    self.pendingCandidates = []
+                    self.activeQualityLabel = "Local Lossless"
+                    self.attachAndPlay(stream: ResolvedStream(url: localURL, userAgent: nil))
+                    return
+                }
+            }
+
+            if !self.losslessAddonURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               let addonStream = await self.resolveFromLosslessAddon(track: track) {
+                self.pendingCandidates = []
+                self.activeQualityLabel = self.streamingQuality.shortLabel
+                self.attachAndPlay(stream: addonStream)
                 return
             }
 
@@ -274,6 +297,29 @@ final class AudioPlayerManager: ObservableObject {
         } else {
             activeQualityLabel = tier.shortLabel
         }
+    }
+
+    private func resolveFromLosslessAddon(track: Track) async -> ResolvedStream? {
+        let base = losslessAddonURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard base.hasPrefix("http") else { return nil }
+        let q = "\(track.title) \(track.artist)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let endpoints = [
+            "\(base)/api/stream?q=\(q)&quality=\(streamingQuality.rawValue)",
+            "\(base)/stream?q=\(q)&quality=\(streamingQuality.rawValue)"
+        ]
+        for raw in endpoints {
+            guard let url = URL(string: raw) else { continue }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 5
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               let http = resp as? HTTPURLResponse, http.statusCode == 200,
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let streamStr = (json["url"] as? String) ?? (json["streamUrl"] as? String),
+               let streamURL = URL(string: streamStr) {
+                return ResolvedStream(url: streamURL, userAgent: nil)
+            }
+        }
+        return nil
     }
 
     func togglePlayPause() {

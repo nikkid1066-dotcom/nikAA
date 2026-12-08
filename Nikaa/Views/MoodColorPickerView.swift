@@ -2,7 +2,9 @@ import SwiftUI
 
 struct MoodColorPickerView: View {
     @ObservedObject private var theme = MoodThemeManager.shared
+    @ObservedObject private var player = AudioPlayerManager.shared
     @State private var hexInput: String = ""
+    @State private var addonSaved = false
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -141,6 +143,26 @@ struct MoodColorPickerView: View {
                         Slider(value: $theme.glassOpacity, in: 0.05...0.45)
                             .tint(theme.accentColor)
                     }
+                }
+                .padding(18)
+                .liquidGlass(cornerRadius: 24)
+
+                // LastWave Lossless Addon URL
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("LastWave Lossless Addon URL")
+                        .font(.headline)
+                        .foregroundStyle(theme.primaryText)
+                    Text("Optional: paste your personal Lossless Addon / ClashFLAC URL for 24-bit FLAC.")
+                        .font(.caption)
+                        .foregroundStyle(theme.secondaryText)
+
+                    TextField("https://your-lossless-addon.example.com", text: $player.losslessAddonURL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(theme.glassFill, in: RoundedRectangle(cornerRadius: 12))
+                        .foregroundStyle(theme.primaryText)
                 }
                 .padding(18)
                 .liquidGlass(cornerRadius: 24)

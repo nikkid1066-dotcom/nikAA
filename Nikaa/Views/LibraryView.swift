@@ -1,17 +1,33 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct LibraryView: View {
     @ObservedObject private var player = AudioPlayerManager.shared
     @ObservedObject private var theme = MoodThemeManager.shared
 
     @State private var selectedSegment = 0
+    @State private var showFileImporter = false
+    @State private var localTracks: [Track] = []
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 20) {
-                Text("Library")
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
-                    .foregroundStyle(theme.primaryText)
+                HStack {
+                    Text("Library")
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .foregroundStyle(theme.primaryText)
+                    Spacer()
+                    Button {
+                        showFileImporter = true
+                    } label: {
+                        Label("Local FLAC", systemImage: "plus")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.primaryText)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .liquidGlass(cornerRadius: 16)
+                    }
+                }
 
                 HStack(spacing: 12) {
                     statCard(title: "Liked", count: player.likedTracks.count, icon: "heart.fill")
@@ -25,7 +41,7 @@ struct LibraryView: View {
                 }
                 .pickerStyle(.segmented)
 
-                let tracks = selectedSegment == 0 ? player.likedTracks : player.recentTracks
+                let tracks = selectedSegment == 0 ? (localTracks + player.likedTracks) : player.recentTracks
                 if tracks.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: selectedSegment == 0 ? "heart.slash" : "music.note.list")
@@ -57,6 +73,31 @@ struct LibraryView: View {
             .padding(.horizontal, 18)
             .padding(.top, 12)
             .padding(.bottom, 160)
+        }
+        .fileImporter(
+            isPresented: $showFileImporter,
+            allowedContentTypes: [.audio],
+            allowsMultipleSelection: true
+        ) { result in
+            if case .success(let urls) = result {
+                for url in urls {
+                    let _ = url.startAccessingSecurityScopedResource()
+                    let title = url.deletingPathExtension().lastPathComponent
+                    let track = Track(
+                        id: "local:\(url.absoluteString)",
+                        title: title,
+                        artist: "Local Device File",
+                        album: nil,
+                        durationSeconds: 210,
+                        artworkURL: nil,
+                        streamURL: url
+                    )
+                    localTracks.insert(track, at: 0)
+                }
+                if let first = localTracks.first {
+                    player.play(track: first, in: localTracks)
+                }
+            }
         }
     }
 
