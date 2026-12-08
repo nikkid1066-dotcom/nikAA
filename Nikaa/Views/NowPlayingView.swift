@@ -9,6 +9,7 @@ struct NowPlayingView: View {
     @State private var showQueue = false
     @State private var showEQ = false
     @State private var showMoodSheet = false
+    @State private var showQualitySheet = false
     @State private var isDraggingSlider = false
     @State private var dragTime: TimeInterval = 0
 
@@ -42,6 +43,10 @@ struct NowPlayingView: View {
         }
         .sheet(isPresented: $showEQ) {
             EqualizerSheetView()
+                .presentationDetents([.large])
+        }
+        .sheet(isPresented: $showQualitySheet) {
+            StreamingQualitySheetView()
                 .presentationDetents([.large])
         }
         .sheet(isPresented: $showMoodSheet) {
@@ -163,56 +168,90 @@ struct NowPlayingView: View {
     }
 
     private var controlsSection: some View {
-        HStack(spacing: 26) {
-            Button {
-                player.isShuffle.toggle()
-            } label: {
-                Image(systemName: "shuffle")
-                    .font(.title3)
-                    .foregroundStyle(player.isShuffle ? theme.accentColor : theme.secondaryText)
-            }
+        VStack(spacing: 14) {
+            HStack(spacing: 14) {
+                Button {
+                    player.playPrevious()
+                } label: {
+                    Image(systemName: "backward.end.fill")
+                        .font(.title3)
+                        .foregroundStyle(theme.primaryText)
+                        .frame(width: 54, height: 54)
+                        .liquidGlass(cornerRadius: 27)
+                }
 
-            Button {
-                player.playPrevious()
-            } label: {
-                Image(systemName: "backward.fill")
-                    .font(.title)
-                    .foregroundStyle(theme.primaryText)
-            }
-
-            Button {
-                player.togglePlayPause()
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(theme.accentColor)
-                        .frame(width: 72, height: 72)
-                        .shadow(color: theme.accentColor.opacity(0.45), radius: 16, x: 0, y: 6)
-
-                    if player.isBuffering {
-                        ProgressView().tint(.white)
-                    } else {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.title.weight(.bold))
-                            .foregroundStyle(.white)
+                Button {
+                    player.togglePlayPause()
+                } label: {
+                    HStack(spacing: 10) {
+                        if player.isBuffering {
+                            ProgressView().tint(theme.primaryText)
+                        } else {
+                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.title3.weight(.bold))
+                        }
+                        Text(player.isPlaying ? "Pause" : "Play")
+                            .font(.headline.weight(.bold))
                     }
+                    .foregroundStyle(theme.primaryText)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 58)
+                    .liquidGlass(cornerRadius: 29)
+                }
+
+                Button {
+                    player.playNext()
+                } label: {
+                    Image(systemName: "forward.end.fill")
+                        .font(.title3)
+                        .foregroundStyle(theme.primaryText)
+                        .frame(width: 54, height: 54)
+                        .liquidGlass(cornerRadius: 27)
                 }
             }
 
-            Button {
-                player.playNext()
-            } label: {
-                Image(systemName: "forward.fill")
-                    .font(.title)
-                    .foregroundStyle(theme.primaryText)
-            }
+            HStack(spacing: 10) {
+                Button {
+                    player.isShuffle.toggle()
+                } label: {
+                    Image(systemName: "shuffle")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(player.isShuffle ? theme.accentColor : theme.primaryText)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .liquidGlass(cornerRadius: 22)
+                }
 
-            Button {
-                player.cycleRepeatMode()
-            } label: {
-                Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
-                    .font(.title3)
-                    .foregroundStyle(player.repeatMode == .off ? theme.secondaryText : theme.accentColor)
+                Button {
+                    showQualitySheet = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("HQ")
+                            .font(.system(size: 10, weight: .heavy))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(theme.primaryText, in: RoundedRectangle(cornerRadius: 4))
+                            .foregroundStyle(theme.backgroundColor)
+                        Text(player.activeQualityLabel)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(theme.primaryText)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .padding(.horizontal, 12)
+                    .liquidGlass(cornerRadius: 22)
+                }
+
+                Button {
+                    player.cycleRepeatMode()
+                } label: {
+                    Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(player.repeatMode == .off ? theme.primaryText : theme.accentColor)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .liquidGlass(cornerRadius: 22)
+                }
             }
         }
     }
@@ -259,5 +298,92 @@ struct NowPlayingView: View {
     private func formatTime(_ seconds: TimeInterval) -> String {
         let total = Int(max(0, seconds))
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+struct StreamingQualitySheetView: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var player = AudioPlayerManager.shared
+    @ObservedObject private var theme = MoodThemeManager.shared
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                MoodAmbientBackdrop()
+
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 12) {
+                            Text("HQ")
+                                .font(.caption.weight(.heavy))
+                                .frame(width: 40, height: 40)
+                                .background(theme.accentColor.opacity(0.22), in: RoundedRectangle(cornerRadius: 12))
+                                .foregroundStyle(theme.accentColor)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Streaming Quality")
+                                    .font(.title3.weight(.bold))
+                                    .foregroundStyle(theme.primaryText)
+                                Text("Select preferred audio resolution & bit depth")
+                                    .font(.caption)
+                                    .foregroundStyle(theme.secondaryText)
+                            }
+                        }
+
+                        Text("Lossless streams provide bit-exact studio quality (FLAC/MP3). If your chosen quality is unavailable, nikAA automatically streams the highest available tier.")
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryText)
+
+                        ForEach(AudioQualityTier.allCases) { tier in
+                            let selected = player.streamingQuality == tier
+                            Button {
+                                player.setStreamingQuality(tier)
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack(spacing: 8) {
+                                            Text(tier.title)
+                                                .font(.headline)
+                                                .foregroundStyle(theme.primaryText)
+                                            Text(tier.badge)
+                                                .font(.caption2.weight(.bold))
+                                                .padding(.horizontal, 7)
+                                                .padding(.vertical, 3)
+                                                .background(theme.glassFill, in: RoundedRectangle(cornerRadius: 6))
+                                                .foregroundStyle(theme.primaryText)
+                                        }
+                                        Text(tier.subtitle)
+                                            .font(.caption)
+                                            .foregroundStyle(theme.secondaryText)
+                                    }
+                                    Spacer()
+                                    if selected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.title3)
+                                            .foregroundStyle(theme.accentColor)
+                                    }
+                                }
+                                .padding(14)
+                                .liquidGlass(cornerRadius: 18)
+                                .overlay {
+                                    if selected {
+                                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                            .stroke(theme.accentColor, lineWidth: 1.5)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(18)
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }.foregroundStyle(theme.accentColor)
+                }
+            }
+        }
     }
 }

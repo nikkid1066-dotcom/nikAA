@@ -50,6 +50,12 @@ final class AudioPlayerManager: ObservableObject {
     @Published var likedTracks: [Track] = []
     @Published var recentTracks: [Track] = []
     @Published var errorMessage: String?
+    @Published var streamingQuality: AudioQualityTier = .max {
+        didSet {
+            UserDefaults.standard.set(streamingQuality.rawValue, forKey: "nikaa.streamingQuality")
+        }
+    }
+    @Published var activeQualityLabel: String = "320kbps"
 
     private var player: AVPlayer?
     private var timeObserver: Any?
@@ -62,6 +68,11 @@ final class AudioPlayerManager: ObservableObject {
     private let recentStorageKey = "nikaa.recentTracks"
 
     private init() {
+        if let savedQ = UserDefaults.standard.string(forKey: "nikaa.streamingQuality"),
+           let tier = AudioQualityTier(rawValue: savedQ) {
+            self.streamingQuality = tier
+            self.activeQualityLabel = tier.shortLabel
+        }
         configureAudioSession()
         configureRemoteCommands()
         loadPersistedLibrary()
@@ -134,19 +145,23 @@ final class AudioPlayerManager: ObservableObject {
             }
 
             if track.id.hasPrefix("js:") {
-                if let saavnURL = await JioSaavnService.shared.resolveStreamURL(songId: track.id) {
+                if let saavnURL = await JioSaavnService.shared.resolveStreamURL(songId: track.id, quality: self.streamingQuality) {
                     self.pendingCandidates = []
+                    self.activeQualityLabel = self.streamingQuality == .saver ? "96kbps" : "320kbps"
                     self.attachAndPlay(stream: ResolvedStream(url: saavnURL, userAgent: nil))
                     return
                 }
             }
 
-            async let saavnMatch = JioSaavnService.shared.findBestMatchStream(title: track.title, artist: track.artist)
+            async let saavnMatch = JioSaavnService.shared.findBestMatchStream(title: track.title, artist: track.artist, quality: self.streamingQuality)
             async let ytCandidates = InnerTubeService.shared.resolveStreamCandidates(videoId: track.id)
 
             var candidates: [ResolvedStream] = []
             if let saavnURL = await saavnMatch {
                 candidates.append(ResolvedStream(url: saavnURL, userAgent: nil))
+                self.activeQualityLabel = self.streamingQuality == .saver ? "96kbps" : "320kbps"
+            } else {
+                self.activeQualityLabel = self.streamingQuality == .saver ? "96kbps" : "256kbps AAC"
             }
             candidates.append(contentsOf: await ytCandidates)
 
@@ -249,6 +264,15 @@ final class AudioPlayerManager: ObservableObject {
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
             self.endObserver = nil
+        }
+    }
+
+    func setStreamingQuality(_ tier: AudioQualityTier) {
+        streamingQuality = tier
+        if let currentTrack {
+            startPlaying(track: currentTrack)
+        } else {
+            activeQualityLabel = tier.shortLabel
         }
     }
 

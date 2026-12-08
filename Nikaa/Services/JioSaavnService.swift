@@ -61,7 +61,7 @@ actor JioSaavnService {
         }
     }
 
-    func resolveStreamURL(songId: String) async -> URL? {
+    func resolveStreamURL(songId: String, quality: AudioQualityTier = .max) async -> URL? {
         let cleanId = songId.hasPrefix("js:") ? String(songId.dropFirst(3)) : songId
         var components = URLComponents(string: "https://www.jiosaavn.com/api.php")!
         components.queryItems = [
@@ -97,7 +97,8 @@ actor JioSaavnService {
         if let encrypted = songDict["encrypted_media_url"] as? String,
            let decrypted = decryptMediaURL(encrypted) {
             let is320 = (songDict["320kbps"] as? String) == "true" || (songDict["320kbps"] as? Bool) == true
-            let upgraded = decrypted.replacingOccurrences(of: "_96.mp4", with: is320 ? "_320.mp4" : "_160.mp4")
+            let suffix = quality == .saver ? "_96.mp4" : (is320 ? "_320.mp4" : "_160.mp4")
+            let upgraded = decrypted.replacingOccurrences(of: "_96.mp4", with: suffix)
             return URL(string: upgraded)
         }
 
@@ -108,11 +109,11 @@ actor JioSaavnService {
         return nil
     }
 
-    func findBestMatchStream(title: String, artist: String) async -> URL? {
+    func findBestMatchStream(title: String, artist: String, quality: AudioQualityTier = .max) async -> URL? {
         let query = "\(title) \(artist)".trimmingCharacters(in: .whitespacesAndNewlines)
         let matches = await searchSongs(query: query, limit: 3)
         for match in matches {
-            if let url = await resolveStreamURL(songId: match.id) {
+            if let url = await resolveStreamURL(songId: match.id, quality: quality) {
                 return url
             }
         }

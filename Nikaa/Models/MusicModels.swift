@@ -49,6 +49,61 @@ enum RepeatMode: String, CaseIterable, Codable {
     case one
 }
 
+enum AudioQualityTier: String, CaseIterable, Identifiable, Codable {
+    case atmos
+    case max
+    case hires
+    case cd
+    case standard
+    case saver
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .atmos: return "Dolby Atmos"
+        case .max: return "Max Quality"
+        case .hires: return "Hi-Res Audio"
+        case .cd: return "CD Lossless"
+        case .standard: return "Standard Quality"
+        case .saver: return "Data Saver"
+        }
+    }
+
+    var badge: String {
+        switch self {
+        case .atmos: return "ATMOS"
+        case .max: return "24-BIT / 192k"
+        case .hires: return "24-BIT / 96k"
+        case .cd: return "16-BIT / 44.1k"
+        case .standard: return "320 kbps"
+        case .saver: return "96 kbps"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .atmos: return "Spatial Immersive Audio • Master Audio"
+        case .max: return "Up to 24-bit / 192 kHz • Lossless Studio FLAC"
+        case .hires: return "24-bit / 96 kHz • Lossless Studio FLAC"
+        case .cd: return "16-bit / 44.1 kHz • Lossless CD FLAC"
+        case .standard: return "320 kbps • MP3 / AAC"
+        case .saver: return "96 kbps • High Efficiency AAC"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .atmos: return "ATMOS"
+        case .max: return "24/192kHz"
+        case .hires: return "24/96kHz"
+        case .cd: return "16/44.1kHz"
+        case .standard: return "320kbps"
+        case .saver: return "96kbps"
+        }
+    }
+}
+
 enum AppTab: String, CaseIterable, Identifiable {
     case home = "Home"
     case explore = "Explore"
