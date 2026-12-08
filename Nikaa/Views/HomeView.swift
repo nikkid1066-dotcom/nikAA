@@ -6,18 +6,25 @@ struct HomeView: View {
 
     @State private var quickPicks: [Track] = []
     @State private var trendingTracks: [Track] = []
-    @State private var selectedMoodChip: String = "Energize"
+    @State private var selectedMoodChip: String = "Tollywood"
     @State private var isLoading = false
 
     var onOpenMoodPicker: () -> Void
 
-    private let moodChips = ["Energize", "Chill", "Focus", "Workout", "Late Night", "Party"]
+    private let moodChips = ["Tollywood", "Telugu Hits", "Mass Beats", "Melody", "Chill", "Workout"]
+    private let tollywoodPlaylists: [(title: String, subtitle: String, query: String)] = [
+        ("Tollywood Top 50", "Trending Telugu Hits", "Tollywood Telugu hit songs 2026"),
+        ("Telugu Mass Beats", "High Energy & Folk", "Telugu mass folk songs"),
+        ("Telugu Love & Melody", "Romantic & Chill", "Telugu romantic melody songs"),
+        ("Thaman & DSP Hits", "Blockbuster Soundtracks", "Thaman Devi Sri Prasad Telugu hits")
+    ]
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 24) {
                 headerSection
                 moodChipsRow
+                tollywoodPlaylistsSection
                 if !player.recentTracks.isEmpty {
                     recentSection
                 }
@@ -88,6 +95,53 @@ struct HomeView: View {
                                         .overlay(Capsule().stroke(theme.glassStroke, lineWidth: 1))
                                 }
                             }
+                    }
+                }
+            }
+        }
+    }
+
+    private var tollywoodPlaylistsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Tollywood Playlists")
+                .font(.title3.weight(.bold))
+                .foregroundStyle(theme.primaryText)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(tollywoodPlaylists, id: \.title) { pl in
+                        Button {
+                            selectedMoodChip = pl.title
+                            Task { await loadCustomPlaylist(query: pl.query) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [theme.accentColor.opacity(0.75), theme.backgroundColor.opacity(0.9)],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            )
+                                        )
+                                        .frame(width: 148, height: 92)
+                                    Image(systemName: "music.note.list")
+                                        .font(.title2.weight(.bold))
+                                        .foregroundStyle(.white)
+                                }
+                                Text(pl.title)
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(theme.primaryText)
+                                    .lineLimit(1)
+                                Text(pl.subtitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(theme.secondaryText)
+                                    .lineLimit(1)
+                            }
+                            .frame(width: 148)
+                            .padding(10)
+                            .liquidGlass(cornerRadius: 20)
+                        }
                     }
                 }
             }
@@ -196,10 +250,12 @@ struct HomeView: View {
     private func loadFeed(for mood: String) async {
         isLoading = true
         defer { isLoading = false }
-        async let saavnPicks = JioSaavnService.shared.searchSongs(query: "\(mood) hits", limit: 10)
-        async let ytPicks = try? InnerTubeService.shared.search(query: "\(mood) music hits", category: .songs)
-        async let saavnTrending = JioSaavnService.shared.searchSongs(query: "top \(mood) songs 2026", limit: 12)
-        async let ytTrending = try? InnerTubeService.shared.search(query: "trending \(mood) songs", category: .songs)
+        let q1 = mood == "Tollywood" ? "Tollywood Telugu latest hit songs" : "Telugu \(mood) songs"
+        let q2 = mood == "Tollywood" ? "Telugu trending mass melody songs 2026" : "Tollywood \(mood) hits"
+        async let saavnPicks = JioSaavnService.shared.searchSongs(query: q1, limit: 10)
+        async let ytPicks = try? InnerTubeService.shared.search(query: q1, category: .songs)
+        async let saavnTrending = JioSaavnService.shared.searchSongs(query: q2, limit: 12)
+        async let ytTrending = try? InnerTubeService.shared.search(query: q2, category: .songs)
 
         let combinedPicks = (await saavnPicks) + ((await ytPicks) ?? [])
         let uniquePicks = deduplicate(combinedPicks)
@@ -208,6 +264,18 @@ struct HomeView: View {
         let usedTitles = Set(uniquePicks.map { normalize($0.title) })
         let combinedTrending = (await saavnTrending) + ((await ytTrending) ?? [])
         trendingTracks = deduplicate(combinedTrending).filter { !usedTitles.contains(normalize($0.title)) }
+    }
+
+    private func loadCustomPlaylist(query: String) async {
+        isLoading = true
+        defer { isLoading = false }
+        async let saavn = JioSaavnService.shared.searchSongs(query: query, limit: 12)
+        async let yt = try? InnerTubeService.shared.search(query: query, category: .songs)
+        let loaded = deduplicate((await saavn) + ((await yt) ?? []))
+        quickPicks = loaded
+        if let first = loaded.first {
+            player.play(track: first, in: loaded)
+        }
     }
 
     private func deduplicate(_ tracks: [Track]) -> [Track] {
