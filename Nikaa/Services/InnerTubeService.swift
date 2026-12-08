@@ -9,7 +9,9 @@ actor InnerTubeService {
     static let shared = InnerTubeService()
 
     private let session: URLSession = {
-        let config = URLSessionConfiguration.default
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 12
         return URLSession(configuration: config)
     }()
@@ -87,7 +89,25 @@ actor InnerTubeService {
         var candidates: [ResolvedStream] = []
         let vd = await ensureVisitorData()
 
-        // 1. ANDROID_VR client with visitorData (returns direct progressive MP4 + audio/mp4)
+        // 1. Neva VISIONOS client with visitorData (returns direct AAC/MP4 & HLS)
+        if let visionStreams = await fetchInnerTubeStreams(
+            videoId: videoId,
+            clientName: "VISIONOS",
+            clientVersion: "1.02",
+            clientIdHeader: "101",
+            userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            visitorData: vd,
+            extraClientFields: [
+                "deviceMake": "Apple",
+                "deviceModel": "RealityDevice17,1",
+                "osName": "visionOS",
+                "osVersion": "26.5.23O471"
+            ]
+        ) {
+            candidates.append(contentsOf: visionStreams)
+        }
+
+        // 2. ANDROID_VR client with visitorData (returns direct progressive MP4 + audio/mp4)
         if let vrStreams = await fetchInnerTubeStreams(
             videoId: videoId,
             clientName: "ANDROID_VR",
